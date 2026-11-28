@@ -23,7 +23,8 @@ import {
 import moment from 'moment-timezone';
 
 import ScheduledOriginChip from '../components/ScheduledOriginChip';
-import AudienceDetail, { globalScopeText, schoolScopeText } from '../components/scheduling/AudienceDetail';
+import AudienceDetail from '../components/scheduling/AudienceDetail';
+import AudienceSummaryCell, { getRoleLabel } from '../components/scheduling/AudienceSummaryCell';
 import { getCicloEscolarOptionLabel } from '../services/cicloEscolarService';
 import { getNotificationHistoryDetail, listNotificationHistory } from '../services/notificationService';
 import { getCicloEscolarFilterParams } from '../utils/cicloEscolarFilterParams';
@@ -43,121 +44,10 @@ import AppDialog from '../components/dialogs/AppDialog';
 
 const safeStr = (v) => (v == null ? '' : String(v)).trim();
 
-const MAX_VISIBLE_SCHOOL_NAMES = 2;
-
-const getRoleLabel = (role) => {
-  const normalizedRole = safeStr(role).toLowerCase();
-  if (normalizedRole === 'padre' || normalizedRole === 'padres') {
-      return 'Familia';
-  }
-  return safeStr(role) || 'Sin rol';
-};
-
 const getRecipientLabel = (recipient) => {
   const name = safeStr(recipient?.name) || `Usuario ${recipient?.id}`;
   const email = safeStr(recipient?.email) || 'Sin correo';
   return `${name} - ${email}`;
-};
-
-// Grupo del colegio en la tabla: con muchas rutas se resume ("21 rutas") y la lista completa
-// queda en el tooltip y en el detalle.
-const renderSchoolScope = (school) => {
-  const full = schoolScopeText(school);
-  const compact = schoolScopeText(school, { compactRoutes: true });
-  const text = <Typography variant="caption" color="text.secondary" component="div">{compact}</Typography>;
-  return compact === full ? text : <Tooltip title={full}>{text}</Tooltip>;
-};
-
-// Colegio y, debajo, a qué grupo se envió ("Colegio completo", "Ruta 19 · Horario AM", "Grado ...").
-// Sin el desglose (respuestas viejas o envío recortado a todos los colegios) quedan solo los nombres.
-const renderSchools = (schools, names, globalText) => {
-  if (schools.length === 0 && names.length === 0) {
-    return (
-      <Box>
-        <Chip label="Todos los colegios" size="small" variant="outlined" color="primary" sx={{ fontWeight: 700 }} />
-        {globalText && (
-          <Typography variant="caption" color="text.secondary" component="div">{globalText}</Typography>
-        )}
-      </Box>
-    );
-  }
-
-  if (schools.length === 0) {
-    const schoolsLabel = names.length > MAX_VISIBLE_SCHOOL_NAMES
-      ? `${names.slice(0, MAX_VISIBLE_SCHOOL_NAMES).join(', ')} +${names.length - MAX_VISIBLE_SCHOOL_NAMES}`
-      : names.join(', ');
-    return (
-      <Tooltip title={names.join(', ')}>
-        <Typography variant="body2" component="span">{schoolsLabel}</Typography>
-      </Tooltip>
-    );
-  }
-
-  const hidden = schools.length - MAX_VISIBLE_SCHOOL_NAMES;
-  return (
-    <>
-      {schools.slice(0, MAX_VISIBLE_SCHOOL_NAMES).map((school) => (
-        <Box key={school.id}>
-          <Typography variant="body2">{school.label}</Typography>
-          {renderSchoolScope(school)}
-        </Box>
-      ))}
-      {hidden > 0 && (
-        <Tooltip
-          title={schools.map((school) => `${school.label}: ${schoolScopeText(school)}`).join(' · ')}
-        >
-          <Typography variant="caption" color="primary" sx={{ fontWeight: 700, cursor: 'help' }}>
-            +{hidden} colegio{hidden === 1 ? '' : 's'} más (ver detalle)
-          </Typography>
-        </Tooltip>
-      )}
-    </>
-  );
-};
-
-// Celda "Audiencia": el backend resuelve `audience` desde el targetingCriteria
-// (usuarios concretos / uno o varios colegios / todos) y los roles destinatarios.
-const renderAudience = (audience) => {
-  if (!audience) {
-      return '—';
-  }
-
-  const roles = Array.isArray(audience.roleNames) ? audience.roleNames : [];
-  const roleChips = roles.length > 0 && (
-    <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
-      {roles.map((role) => (
-        <Chip key={role} label={getRoleLabel(role)} size="small" sx={{ fontWeight: 700 }} />
-      ))}
-    </Box>
-  );
-
-  // Usuarios específicos: el rol dice qué tipo de usuarios son.
-  if (audience.kind === 'users') {
-    const count = Number(audience.usersCount) || 0;
-    return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}>
-        {roleChips}
-        <Chip
-          label={`${count} ${count === 1 ? 'usuario específico' : 'usuarios específicos'}`}
-          size="small"
-          variant="outlined"
-          color="secondary"
-          sx={{ fontWeight: 700 }}
-        />
-      </Box>
-    );
-  }
-
-  const names = Array.isArray(audience.schoolNames) ? audience.schoolNames : [];
-  const schools = Array.isArray(audience.schools) ? audience.schools : [];
-  const globalText = globalScopeText(audience.global);
-
-  return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}>
-      {roleChips}
-      {renderSchools(schools, names, globalText)}
-    </Box>
-  );
 };
 
 const renderRecipientsCount = (count) => {
@@ -367,7 +257,7 @@ const NotificationHistoryPage = () => {
                         <Typography variant="body2" noWrap>{safeStr(r.message) || '—'}</Typography>
                       </Tooltip>
                     </TableCell>
-                    <TableCell>{renderAudience(r.audience)}</TableCell>
+                    <TableCell><AudienceSummaryCell audience={r.audience} /></TableCell>
                     <TableCell align="center">{renderRecipientsCount(r.recipientsCount)}</TableCell>
                     <TableCell>{safeStr(r.sender?.name) || '—'}</TableCell>
                     <TableCell align="right">
@@ -419,7 +309,7 @@ const NotificationHistoryPage = () => {
               </Typography>
               {detail?.audienceDetail
                 ? <AudienceDetail detail={detail.audienceDetail} />
-                : renderAudience(detail?.audience)}
+                : <AudienceSummaryCell audience={detail?.audience} />}
             </Box>
 
             <Box sx={{ mb: 2 }}>
