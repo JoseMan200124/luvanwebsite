@@ -31,6 +31,8 @@ import parse from 'html-react-parser';
 import api from '../utils/axiosConfig';
 import PermissionGuard from '../components/PermissionGuard';
 import ScheduledOriginChip from '../components/ScheduledOriginChip';
+import AudienceDetail from '../components/scheduling/AudienceDetail';
+import AudienceSummaryCell, { getRoleLabel } from '../components/scheduling/AudienceSummaryCell';
 import { OUTCOME_REASON_LABEL } from '../utils/outcomeReasons';
 import { getCicloEscolarFilterParams } from '../utils/cicloEscolarFilterParams';
 import { getClientSchoolId } from '../utils/clientValue';
@@ -55,8 +57,6 @@ import { loadCatalog } from '../services/catalogStore';
 const safeStr = (v) => (v == null ? '' : String(v)).trim();
 
 const ALL_CLIENTS_VALUE = 'all';
-
-const MAX_VISIBLE_SCHOOL_NAMES = 2;
 
 // Resultado de la entrega por correo. Sin dato (null): circulares anteriores o enviadas sin correo.
 const emailDeliveryText = (item) => {
@@ -99,52 +99,14 @@ const renderEmailStatus = (item) => {
   );
 };
 
-// Celda "Audiencia": el backend resuelve `audience` desde el targeting de la
-// circular (todos / uno o varios colegios / familias concretas).
+// Celda "Audiencia": roles, cada colegio con el grupo al que se envió o las familias concretas
+// (mismo componente que el Historial de Notificaciones).
 const renderAudience = (row) => {
-  const audience = row?.audience;
-  const names = Array.isArray(audience?.schoolNames) ? audience.schoolNames : [];
-
-  const schoolsLabel = names.length > MAX_VISIBLE_SCHOOL_NAMES
-    ? `${names.slice(0, MAX_VISIBLE_SCHOOL_NAMES).join(', ')} +${names.length - MAX_VISIBLE_SCHOOL_NAMES}`
-    : names.join(', ');
-  const schoolsText = names.length > 0 ? (
-    <Tooltip title={names.join(', ')}>
-      <Typography variant="body2" component="span">{schoolsLabel}</Typography>
-    </Tooltip>
-  ) : null;
-
-  if (audience?.kind === 'families') {
-    const count = Number(audience.familiesCount) || 0;
-    return (
-      <Chip
-        label={`${count} ${count === 1 ? 'familia específica' : 'familias específicas'}`}
-        size="small"
-        variant="outlined"
-        color="secondary"
-        sx={{ fontWeight: 700 }}
-      />
-    );
-  }
-
-  if (audience?.kind === 'schools' && schoolsText) {
-      return schoolsText;
-  }
-
   // Sin `audience` (respuesta antigua) solo se conoce el colegio único de la fila.
-  if (!audience && safeStr(row?.school?.name)) {
+  if (!row?.audience && safeStr(row?.school?.name)) {
       return safeStr(row.school.name);
   }
-
-  return (
-    <Chip
-      label="Todos los colegios"
-      size="small"
-      variant="outlined"
-      color="primary"
-      sx={{ fontWeight: 700 }}
-    />
-  );
+  return <AudienceSummaryCell audience={row?.audience} />;
 };
 
 const withPdfViewerParams = (url) => {
@@ -162,14 +124,6 @@ const getRecipientLabel = (recipient) => {
   const name = safeStr(recipient?.name) || `Usuario ${recipient?.id}`;
   const email = safeStr(recipient?.email) || 'Sin correo';
   return `${name} - ${email}`;
-};
-
-const getRecipientRoleLabel = (role) => {
-  const normalizedRole = safeStr(role).toLowerCase();
-  if (normalizedRole === 'padre' || normalizedRole === 'padres') {
-      return 'Familia';
-  }
-  return safeStr(role) || 'Sin rol';
 };
 
 // Columnas de la tabla
@@ -574,6 +528,14 @@ const CircularHistoryPage = () => {
                   : `${emailDeliveryText(detail) || 'El correo no se pudo entregar a algunos destinatarios'}. La circular sí está publicada en el sistema.`}
               </Alert>
             )}
+            {detail?.audienceDetail && (
+              <Box sx={{ mb: 2 }}>
+                <Typography variant="subtitle2" sx={{ mb: 1, color: '#1976d2', fontWeight: 800 }}>
+                  Audiencia
+                </Typography>
+                <AudienceDetail detail={detail.audienceDetail} />
+              </Box>
+            )}
             <Box sx={{ mb: 2 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1 }}>
                 <Typography variant="subtitle2" sx={{ color: '#1976d2', fontWeight: 800 }}>
@@ -674,7 +636,7 @@ const CircularHistoryPage = () => {
                                       </Typography>
                                       <Chip
                                         size="small"
-                                        label={getRecipientRoleLabel(recipient.role)}
+                                        label={getRoleLabel(recipient.role)}
                                         variant="filled"
                                         color="default"
                                         sx={{ fontWeight: 700 }}

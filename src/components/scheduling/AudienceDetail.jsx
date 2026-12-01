@@ -8,7 +8,10 @@ import {
     PAYMENT_STATUS_OPTIONS, ROLE_OPTIONS, ROUTE_TYPE_OPTIONS, SERVICE_STATUS_OPTIONS,
 } from '../audience/audienceModel';
 
-const labelOf = (options, value) => options.find((option) => option.value === value)?.label || value;
+// Valores que ya no son opción pero siguen en envíos viejos (estado de pago anterior a PARCIAL).
+const LEGACY_LABELS = { EN_PROCESO: 'En proceso' };
+
+const labelOf = (options, value) => options.find((option) => option.value === value)?.label || LEGACY_LABELS[value] || value;
 const labelsOf = (options, values) => (values || []).map((value) => labelOf(options, value)).join(', ');
 
 const Row = ({ title, children }) => (
@@ -43,36 +46,60 @@ const FieldGrid = ({ rows }) => (
     </Box>
 );
 
-// Opciones elegidas de un colegio: "Rutas: 1, 2 · Horarios: AM · Grados: ...".
-const schoolRestrictions = (school) => [
-    school.routeNumbers.length > 0 && `Rutas: ${school.routeNumbers.join(', ')}`,
-    school.scheduleCodes.length > 0 && `Horarios: ${school.scheduleCodes.join(', ')}`,
-    school.levels.length > 0 && `Niveles: ${school.levels.join(', ')}`,
-    school.grades.length > 0 && `Grados: ${school.grades.join(', ')}`,
-].filter(Boolean);
+// "Ruta 19" / "Rutas 1, 2": singular o plural según cuántos valores haya.
+const scopePart = (singular, plural, values) => {
+    if (!values?.length) {
+        return null;
+    }
+    const name = values.length === 1 ? singular : plural;
+    return `${name} ${values.join(', ')}`;
+};
+
+// Desde este número de rutas, `compactRoutes` las resume ("21 rutas").
+const COMPACT_ROUTES_FROM = 6;
+
+/**
+ * A qué grupo del colegio se envió: "Ruta 19 · Horario AM", "Grado 1ro Primaria" o
+ * "Colegio completo". Lo usan este detalle y la columna Audiencia de los historiales.
+ * `compactRoutes`: para la tabla, donde la lista de 21 rutas no cabe en el celular.
+ */
+export const schoolScopeText = (school, { compactRoutes = false } = {}) => [
+    compactRoutes && school.routeNumbers?.length >= COMPACT_ROUTES_FROM
+        ? `${school.routeNumbers.length} rutas`
+        : scopePart('Ruta', 'Rutas', school.routeNumbers),
+    scopePart('Horario', 'Horarios', school.scheduleCodes),
+    scopePart('Nivel', 'Niveles', school.levels),
+    scopePart('Grado', 'Grados', school.grades),
+].filter(Boolean).join(' · ') || 'Colegio completo';
+
+/** Filtros de un envío a todos los colegios ("Horario AM · Nivel Primaria"); '' si no tiene. */
+export const globalScopeText = (global) => [
+    scopePart('Horario', 'Horarios', global?.scheduleCodes),
+    scopePart('Nivel', 'Niveles', global?.levels),
+].filter(Boolean).join(' · ');
 
 const SchoolsList = ({ schools }) => (
     <Box
         component="ul"
         sx={{ m: 0, pl: 2.5, maxHeight: 220, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1, py: 0.5, pr: 1 }}
     >
-        {schools.map((school) => {
-            const restrictions = schoolRestrictions(school);
-            return (
-                <Typography key={school.id} component="li" variant="body2" sx={{ py: 0.25 }}>
-                    <strong>{school.label}</strong>
-                    {' — '}
-                    <Typography component="span" variant="body2" color="text.secondary">
-                        {restrictions.length > 0 ? restrictions.join(' · ') : 'todo el colegio'}
-                    </Typography>
+        {schools.map((school) => (
+            <Typography key={school.id} component="li" variant="body2" sx={{ py: 0.25 }}>
+                <strong>{school.label}</strong>
+                {' — '}
+                <Typography component="span" variant="body2" color="text.secondary">
+                    {schoolScopeText(school)}
                 </Typography>
-            );
-        })}
+            </Typography>
+        ))}
     </Box>
 );
 
-// Con todas las opciones marcadas, "Todos" se lee mejor que repetir la lista.
-const filterValue = (options, values) => (values.length === options.length ? 'Todos' : labelsOf(options, values));
+// Con todas las opciones actuales marcadas, "Todos" se lee mejor que repetir la lista. Se compara
+// por valor, no por cantidad: un envío viejo con un estado que ya no existe no cuenta como "Todos".
+const filterValue = (options, values) => (
+    options.every((option) => values.includes(option.value)) ? 'Todos' : labelsOf(options, values)
+);
 
 const PadreFilters = ({ filters }) => {
     const rows = [
@@ -171,11 +198,8 @@ const AudienceDetail = ({ detail }) => {
             {detail.mode === 'all' && (
                 <Row title="Colegios">
                     <Typography variant="body2">Todos los colegios</Typography>
-                    {detail.global?.scheduleCodes.length > 0 && (
-                        <Typography variant="body2" color="text.secondary">Horarios: {detail.global.scheduleCodes.join(', ')}</Typography>
-                    )}
-                    {detail.global?.levels.length > 0 && (
-                        <Typography variant="body2" color="text.secondary">Niveles: {detail.global.levels.join(', ')}</Typography>
+                    {globalScopeText(detail.global) && (
+                        <Typography variant="body2" color="text.secondary">{globalScopeText(detail.global)}</Typography>
                     )}
                 </Row>
             )}

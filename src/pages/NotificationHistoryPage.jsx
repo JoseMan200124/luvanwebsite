@@ -23,6 +23,8 @@ import {
 import moment from 'moment-timezone';
 
 import ScheduledOriginChip from '../components/ScheduledOriginChip';
+import AudienceDetail from '../components/scheduling/AudienceDetail';
+import AudienceSummaryCell, { getRoleLabel } from '../components/scheduling/AudienceSummaryCell';
 import { getCicloEscolarOptionLabel } from '../services/cicloEscolarService';
 import { getNotificationHistoryDetail, listNotificationHistory } from '../services/notificationService';
 import { getCicloEscolarFilterParams } from '../utils/cicloEscolarFilterParams';
@@ -42,63 +44,10 @@ import AppDialog from '../components/dialogs/AppDialog';
 
 const safeStr = (v) => (v == null ? '' : String(v)).trim();
 
-const MAX_VISIBLE_SCHOOL_NAMES = 2;
-
-const getRoleLabel = (role) => {
-  const normalizedRole = safeStr(role).toLowerCase();
-  if (normalizedRole === 'padre' || normalizedRole === 'padres') {
-      return 'Familia';
-  }
-  return safeStr(role) || 'Sin rol';
-};
-
 const getRecipientLabel = (recipient) => {
   const name = safeStr(recipient?.name) || `Usuario ${recipient?.id}`;
   const email = safeStr(recipient?.email) || 'Sin correo';
   return `${name} - ${email}`;
-};
-
-// Celda "Audiencia": el backend resuelve `audience` desde el targetingCriteria
-// (usuarios concretos / uno o varios colegios / todos) y los roles destinatarios.
-const renderAudience = (audience) => {
-  if (!audience) {
-      return '—';
-  }
-
-  if (audience.kind === 'users') {
-    const count = Number(audience.usersCount) || 0;
-    return (
-      <Chip
-        label={`${count} ${count === 1 ? 'usuario específico' : 'usuarios específicos'}`}
-        size="small"
-        variant="outlined"
-        color="secondary"
-        sx={{ fontWeight: 700 }}
-      />
-    );
-  }
-
-  const names = Array.isArray(audience.schoolNames) ? audience.schoolNames : [];
-  const roles = Array.isArray(audience.roleNames) ? audience.roleNames : [];
-
-  const schoolsLabel = names.length > MAX_VISIBLE_SCHOOL_NAMES
-    ? `${names.slice(0, MAX_VISIBLE_SCHOOL_NAMES).join(', ')} +${names.length - MAX_VISIBLE_SCHOOL_NAMES}`
-    : names.join(', ');
-
-  return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-      {names.length > 0 ? (
-        <Tooltip title={names.join(', ')}>
-          <Typography variant="body2" component="span">{schoolsLabel}</Typography>
-        </Tooltip>
-      ) : (
-        <Chip label="Todos los colegios" size="small" variant="outlined" color="primary" sx={{ fontWeight: 700 }} />
-      )}
-      {roles.map((role) => (
-        <Chip key={role} label={getRoleLabel(role)} size="small" sx={{ fontWeight: 700 }} />
-      ))}
-    </Box>
-  );
 };
 
 const renderRecipientsCount = (count) => {
@@ -308,7 +257,7 @@ const NotificationHistoryPage = () => {
                         <Typography variant="body2" noWrap>{safeStr(r.message) || '—'}</Typography>
                       </Tooltip>
                     </TableCell>
-                    <TableCell>{renderAudience(r.audience)}</TableCell>
+                    <TableCell><AudienceSummaryCell audience={r.audience} /></TableCell>
                     <TableCell align="center">{renderRecipientsCount(r.recipientsCount)}</TableCell>
                     <TableCell>{safeStr(r.sender?.name) || '—'}</TableCell>
                     <TableCell align="right">
@@ -358,7 +307,9 @@ const NotificationHistoryPage = () => {
               <Typography variant="subtitle2" sx={{ mb: 1, color: '#1976d2', fontWeight: 800 }}>
                 Audiencia
               </Typography>
-              {renderAudience(detail?.audience)}
+              {detail?.audienceDetail
+                ? <AudienceDetail detail={detail.audienceDetail} />
+                : <AudienceSummaryCell audience={detail?.audience} />}
             </Box>
 
             <Box sx={{ mb: 2 }}>
