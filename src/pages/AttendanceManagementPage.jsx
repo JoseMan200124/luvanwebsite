@@ -19,6 +19,7 @@ import {
     ListItemIcon,
     ListItemText,
     Divider,
+    Alert,
 } from '@mui/material';
 import {
     Visibility as VisibilityIcon,
@@ -26,10 +27,11 @@ import {
     Cancel as CancelIcon,
 } from '@mui/icons-material';
 import useRegisterPageRefresh from '../hooks/useRegisterPageRefresh';
-import { getAttendances, getAttendanceDetails } from '../services/attendanceService';
+import { getAttendances, getAttendanceDetails, getAttendanceReport } from '../services/attendanceService';
 import api from '../utils/axiosConfig';
 import { getScheduleLabel, getScheduleColor, DEFAULT_SCHEDULE_CODES, getScheduleCodesFromSchool } from '../utils/scheduleConfig';
-import { getCicloEscolarFilterParams } from '../utils/cicloEscolarFilterParams';
+import { getCicloEscolarFilterParams, ALL_CYCLES_VALUE } from '../utils/cicloEscolarFilterParams';
+import { getCiclosEscolares, getCicloEscolarOptionLabel } from '../services/cicloEscolarService';
 import { getClientSchoolId } from '../utils/clientValue';
 import FilterBar from '../components/filters/FilterBar';
 import useFilters from '../hooks/useFilters';
@@ -47,6 +49,9 @@ import AppDialog from '../components/dialogs/AppDialog';
 import { FactCheck as FactCheckIcon, Percent as PercentIcon, Groups as GroupsIcon, HowToReg as HowToRegIcon } from '@mui/icons-material';
 import { StatCard, StatCardGrid } from '../components/StatCard';
 import { loadCatalog } from '../services/catalogStore';
+import useNotify from '../hooks/useNotify';
+import { generateAttendanceReportPDF } from '../utils/attendanceReportPdf';
+import { DIAS_SEMANA, MAX_MESES_REPORTE, TEXTO_LIMITE_REPORTE, validarRangoReporte, construirHorarios, nombreHorario } from '../utils/attendanceReportFormat';
 
 // Columnas de la tabla de asistencias
 const COLUMNS = [
@@ -70,6 +75,8 @@ const AttendanceManagementPage = () => {
     const table = useTableState();
     const { page, rowsPerPage } = table;
     const [totalCount, setTotalCount] = useState(0);
+    const notify = useNotify();
+    const [downloadingPdf, setDownloadingPdf] = useState(false);
 
     // Modal de detalles
     const [openModal, setOpenModal] = useState(false);
@@ -82,6 +89,8 @@ const AttendanceManagementPage = () => {
     const [buses, setBuses] = useState([]);
     const [schoolRoutes, setSchoolRoutes] = useState([]);
     const [schoolScheduleCodes, setSchoolScheduleCodes] = useState([]);
+    // Colegio que se está eligiendo (id, horarios y ciclo): el PDF lo reutiliza si coincide con el colegio aplicado.
+    const [draftSchoolData, setDraftSchoolData] = useState(null);
 
     // Los horarios disponibles dependen del colegio que se está eligiendo (borrador), que se conoce después del hook
     const draftSchoolRef = useRef('');
@@ -161,6 +170,7 @@ const AttendanceManagementPage = () => {
             setBuses([]);
             setSchoolRoutes([]);
             setSchoolScheduleCodes([]);
+            setDraftSchoolData(null);
         }
     }, [draftSchoolId]);
 
@@ -207,10 +217,40 @@ const AttendanceManagementPage = () => {
             const response = await api.get(`/schools/${schoolId}`);
             const school = response.data?.school || response.data;
             setSchoolScheduleCodes(getScheduleCodesFromSchool(school?.schedules));
+            setDraftSchoolData({
+                id: String(schoolId),
+                schedules: Array.isArray(school?.schedules) ? school.schedules : [],
+                cicloEscolarId: school?.cicloEscolarId || null,
+            });
         } catch (error) {
             console.error('Error al cargar horarios del colegio:', error);
             setSchoolScheduleCodes([]);
+            setDraftSchoolData(null);
         }
+    };
+
+    // Filtros aplicados en el formato del backend; los usan la tabla y el reporte PDF.
+    const buildFilterParams = () => {
+        const filters = { ...getCicloEscolarFilterParams(selectedCicloEscolar) };
+        if (selectedSchool) {
+            filters.schoolId = selectedSchool;
+        }
+        if (selectedPlate) {
+            filters.plate = selectedPlate;
+        }
+        if (selectedRoute) {
+            filters.routeNumber = selectedRoute;
+        }
+        if (selectedSchedule) {
+            filters.schedule = String(selectedSchedule).trim().toUpperCase();
+        }
+        if (dates.from) {
+            filters.startDate = dates.from;
+        }
+        if (dates.to) {
+            filters.endDate = dates.to;
+        }
+        return filters;
     };
 
     const fetchAttendances = async () => {
@@ -219,27 +259,8 @@ const AttendanceManagementPage = () => {
             const filters = {
                 page: page + 1,
                 limit: rowsPerPage,
-                ...getCicloEscolarFilterParams(selectedCicloEscolar),
+                ...buildFilterParams(),
             };
-
-            if (selectedSchool) {
-                filters.schoolId = selectedSchool;
-            }
-            if (selectedPlate) {
-                filters.plate = selectedPlate;
-            }
-            if (selectedRoute) {
-                filters.routeNumber = selectedRoute;
-            }
-            if (selectedSchedule) {
-                filters.schedule = String(selectedSchedule).trim().toUpperCase();
-            }
-            if (dates.from) {
-                filters.startDate = dates.from;
-            }
-            if (dates.to) {
-                filters.endDate = dates.to;
-            }
 
             const data = await getAttendances(filters);
             
@@ -274,6 +295,71 @@ const AttendanceManagementPage = () => {
         }
     };
 
+    // Por qué no se puede descargar el PDF con los filtros aplicados (null si se puede): falta colegio o fechas, o el rango pasa de 3 meses.
+    const motivoPdfBloqueado = selectedSchool ? validarRangoReporte(dates.from, dates.to) : 'SIN_COLEGIO';
+    const tooltipPdf = {
+        SIN_COLEGIO: 'Selecciona un colegio y aplica los filtros para descargar el reporte',
+        FALTAN_FECHAS: `Elige un rango de fechas (desde y hasta) de hasta ${MAX_MESES_REPORTE} meses y aplica los filtros para descargar el reporte`,
+        RANGO_EXCEDIDO: `El rango supera los ${MAX_MESES_REPORTE} meses que admite cada reporte`,
+    }[motivoPdfBloqueado] || 'Reporte de asistencia de alumnos con los filtros aplicados';
+
+    // Datos del colegio elegido para el PDF: su ciclo (el colegio es obligatorio y, con "Todos los ciclos", puede ser de
+    // cualquier ciclo) y sus horarios (nombre y hora de salida). Si no se puede leer el ciclo se pone el id: nunca
+    // "Todos los ciclos" por error. Sin horarios, el PDF usa los nombres y el orden habituales (AM, MD, PM, EX).
+    const cargarDatosColegio = async () => {
+        let cicloId = selectedCicloEscolar && selectedCicloEscolar !== ALL_CYCLES_VALUE ? selectedCicloEscolar : null;
+        let horarios = [];
+        try {
+            // El colegio que se eligió en el filtro ya se leyó (horarios y ciclo): solo se vuelve a pedir si el borrador cambió.
+            let school = draftSchoolData?.id === String(selectedSchool) ? draftSchoolData : null;
+            if (!school) {
+                const response = await api.get(`/schools/${selectedSchool}`);
+                school = response.data?.school || response.data;
+            }
+            horarios = Array.isArray(school?.schedules) ? school.schedules : [];
+            cicloId = school?.cicloEscolarId || cicloId;
+            if (!cicloId) {
+                return { ciclo: '', horarios };
+            }
+            const data = await getCiclosEscolares();
+            const ciclos = data?.ciclosEscolares || data?.data || data || [];
+            const ciclo = Array.isArray(ciclos) ? ciclos.find((c) => String(c.id) === String(cicloId)) : null;
+            return { ciclo: ciclo ? getCicloEscolarOptionLabel(ciclo) : `Ciclo ${cicloId}`, horarios };
+        } catch (error) {
+            return { ciclo: cicloId ? `Ciclo ${cicloId}` : '', horarios };
+        }
+    };
+
+    const handleDownloadPdf = async () => {
+        if (motivoPdfBloqueado) {
+            return;
+        }
+        setDownloadingPdf(true);
+        try {
+            const [report, { ciclo, horarios }] = await Promise.all([getAttendanceReport(buildFilterParams()), cargarDatosColegio()]);
+            if (!report?.days?.length) {
+                notify.warning('No hay asistencias para los filtros seleccionados');
+                return;
+            }
+            // Los filtros aplicados al generar, para la hoja de resumen del PDF.
+            await generateAttendanceReportPDF(report, {
+                horarios,
+                filtros: {
+                    ciclo,
+                    placa: selectedPlate,
+                    ruta: selectedRoute,
+                    horario: selectedSchedule ? nombreHorario({ schedule: selectedSchedule }, construirHorarios(horarios)) : '',
+                    desde: dates.from,
+                    hasta: dates.to,
+                },
+            });
+        } catch (error) {
+            notify.fromError(error, 'Error al generar el reporte de asistencia');
+        } finally {
+            setDownloadingPdf(false);
+        }
+    };
+
     // Register page-level refresh handler for global refresh control
     useRegisterPageRefresh(async () => {
         await fetchAttendances();
@@ -300,18 +386,7 @@ const AttendanceManagementPage = () => {
         setAttendanceDetails(null);
     };
 
-    const getDayLabel = (day) => {
-        const labels = {
-            'monday': 'Lunes',
-            'tuesday': 'Martes',
-            'wednesday': 'Miércoles',
-            'thursday': 'Jueves',
-            'friday': 'Viernes',
-            'saturday': 'Sábado',
-            'sunday': 'Domingo',
-        };
-        return labels[day] || day;
-    };
+    const getDayLabel = (day) => DIAS_SEMANA[day] || day;
 
     return (
             <PageContainer width="xl">
@@ -319,6 +394,17 @@ const AttendanceManagementPage = () => {
                     eyebrow={MODULE_GROUPS.monitoras}
                     title="Gestión de Asistencias"
                     subtitle="Visualiza y analiza los registros de asistencia de las monitoras"
+                    actions={[
+                        {
+                            key: 'pdf',
+                            label: 'Descargar PDF',
+                            group: 'download',
+                            onClick: handleDownloadPdf,
+                            loading: downloadingPdf,
+                            disabled: Boolean(motivoPdfBloqueado),
+                            tooltip: tooltipPdf,
+                        },
+                    ]}
                 />
 
                 {/* Estadísticas */}
@@ -331,6 +417,10 @@ const AttendanceManagementPage = () => {
 
                 {/* Filtros */}
                 <FilterBar {...pageFilters.barProps} loading={loading} />
+
+                {motivoPdfBloqueado === 'RANGO_EXCEDIDO' && (
+                    <Alert severity="info" sx={{ mb: 2 }}>{TEXTO_LIMITE_REPORTE}</Alert>
+                )}
 
                 {/* Tabla */}
                 <Paper>
