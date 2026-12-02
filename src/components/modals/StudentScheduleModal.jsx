@@ -3,9 +3,10 @@ import ReactDOM from 'react-dom';
 import useScheduleSlots from '../../hooks/useScheduleSlots';
 import useNotify from '../../hooks/useNotify';
 import useConfirm from '../../hooks/useConfirm';
+import PermissionGuard from '../PermissionGuard';
 
 // Minimal modal + weekly editor for student's schedule slots
-export default function StudentScheduleModal({ studentId, students, schoolId, open, onClose }) {
+export default function StudentScheduleModal({ studentId, students, schoolId, cicloEscolarId, open, onClose }) {
   const notify = useNotify();
   const confirm = useConfirm();
 
@@ -319,6 +320,25 @@ export default function StudentScheduleModal({ studentId, students, schoolId, op
     }
   }
 
+  const SLOT_CAMBIADO = 'Esta parada cambió mientras la tenías abierta. Se recargaron los datos.';
+
+  async function recargarAlumno(targetStudent) {
+    const slots = await loadSlots(targetStudent);
+    setSlotsMap(prev => ({ ...prev, [targetStudent]: slots }));
+  }
+
+  async function manejarErrorSlot(err, targetStudent, mensaje) {
+    console.error(err);
+    if (err?.response?.data?.code === 'SLOT_MODIFICADO') {
+      notify.warning(SLOT_CAMBIADO);
+      setAssignOpen(false);
+      setAssignEditing(null);
+      await recargarAlumno(targetStudent).catch(() => {});
+      return;
+    }
+    notify.fromError(err, mensaje);
+  }
+
   async function saveAssignedRoute() {
   const resolvedStudent = (assignEditing?.studentId) || assignTargetStudentId || studentId || (students?.[0]?.id);
   console.log('[StudentScheduleModal] saveAssignedRoute called. resolvedStudent=', resolvedStudent, 'assignEditing=', assignEditing, 'assignForm=', assignForm);
@@ -352,172 +372,69 @@ export default function StudentScheduleModal({ studentId, students, schoolId, op
       routeNumber: routeId ? String(routeId) : null
     };
     console.log('[StudentScheduleModal] payload prepared=', payload);
+    const targetStudent = resolvedStudent;
     try {
-  const targetStudent = resolvedStudent;
       if (!assignEditing) {
-        // create new slot (may include multiple days)
-        console.log('[StudentScheduleModal] creating new slot for student=', targetStudent);
-    await createRemoteSlot(targetStudent, payload);
+        await createRemoteSlot(targetStudent, payload);
       } else {
-        // editing a specific day of an existing slot
         const { slotId, day } = assignEditing;
         const original = (slotsMap[targetStudent] || []).find(s => s.id === slotId);
-        console.log('[StudentScheduleModal] editing slotId=', slotId, 'original=', original);
         if (!original) {
-          // fallback: create new
-          console.log('[StudentScheduleModal] original slot not found, creating new');
-          await createRemoteSlot(targetStudent, payload);
-        } else {
-          const currentDays = Array.isArray(original.days) ? original.days : [];
-          const editedDays = Array.isArray(days) ? days : [day];
-            if (currentDays.length <= 1) {
-            // original only for this day; update it to reflect new selection (may include multiple days)
-            console.log('[StudentScheduleModal] updating original slot (single-day) slotId=', slotId, 'editedDays=', editedDays, 'routeNumber=', payload.routeNumber);
-            await updateRemoteSlot(targetStudent, slotId, { time: paradaTime, note: payload.note, days: editedDays, routeNumber: payload.routeNumber, schoolSchedule: payload.schoolSchedule });
-          } else {
-            // original spans multiple days. Remove the original day being edited and any days
-            // that are being moved to the new slot (editedDays). Then create a new slot for editedDays.
-            const remaining = currentDays.filter(d => d !== day && !editedDays.includes(d));
-            if (remaining.length === 0) {
-              // if nothing remains, delete original
-              console.log('[StudentScheduleModal] deleting original slot because no remaining days slotId=', slotId);
-              await deleteRemoteSlot(targetStudent, slotId);
-            } else {
-              console.log('[StudentScheduleModal] updating original slot removing edited day. slotId=', slotId, 'remaining=', remaining);
-              await updateRemoteSlot(targetStudent, slotId, { days: remaining });
-            }
-            // create new slot for edited days
-            console.log('[StudentScheduleModal] creating new slot for editedDays=', editedDays);
-            await createRemoteSlot(targetStudent, { ...payload, days: editedDays });
-          }
+          notify.warning(SLOT_CAMBIADO);
+          setAssignOpen(false);
+          setAssignEditing(null);
+          await recargarAlumno(targetStudent);
+          return;
         }
+        // El backend decide si actualiza la fila o la divide, en una sola transacción.
+        await updateRemoteSlot(targetStudent, slotId, { ...payload, diaEditado: day }, original);
       }
-
-  const map = { ...slotsMap };
-  map[targetStudent] = await loadSlots(targetStudent);
-  console.log('[StudentScheduleModal] refreshed slots for student=', targetStudent, map[targetStudent]);
-  setSlotsMap(map);
+      await recargarAlumno(targetStudent);
       setAssignOpen(false);
       setAssignEditing(null);
     } catch (err) {
-      console.error(err);
-      notify.fromError(err, 'Error al guardar la parada');
+      await manejarErrorSlot(err, targetStudent, 'Error al guardar la parada');
     }
   }
 
-
-  
-
-  // Remove a slot only for a specific day: if slot has multiple days, remove that day from the days array
+  // Quita solo ese día; si era el último, elimina la parada.
   async function removeSlotForDay(slotId, day, targetStudentIdParam) {
+    const targetStudent = targetStudentIdParam ?? (assignTargetStudentId || studentId || (students?.[0]?.id));
+    const slot = (slotsMap[targetStudent] || []).find(s => s.id === slotId);
+    if (!targetStudent || !slot) {
+        return;
+    }
+    const currentDays = Array.isArray(slot.days) ? slot.days : [];
     try {
-      const targetStudent = (typeof targetStudentIdParam !== 'undefined' && targetStudentIdParam !== null)
-        ? targetStudentIdParam
-        : (assignTargetStudentId || studentId || (students?.[0]?.id));
-      if (!targetStudent) {
-          return;
-      }
-      const slot = (slotsMap[targetStudent] || []).find(s => s.id === slotId);
-      if (!slot) {
-          return;
-      }
-      const currentDays = Array.isArray(slot.days) ? slot.days : [];
       if (currentDays.length <= 1) {
-        // delete entire row
-        try {
-          await deleteRemoteSlot(targetStudent, slotId);
-        } catch (err) {
-          // If not found, try to locate the slot across other students and retry
-          console.error('[removeSlotForDay] delete failed, attempting fallback check', err);
-          if (err?.response?.status === 404) {
-            // refresh all students' slots and try to find correct owner
-            const allStudents = Array.isArray(students) && students.length > 0 ? students : (studentId ? [{ id: studentId }] : []);
-            const freshMap = {};
-            await Promise.all(allStudents.map(async (st) => { try { freshMap[st.id] = await loadSlots(st.id); } catch(e){ freshMap[st.id]=[]; }}));
-            // find slotId in freshMap
-            let foundOwner = null;
-            for (const sid of Object.keys(freshMap)) {
-              if ((freshMap[sid] || []).some(s => s.id === slotId)) { foundOwner = sid; break; }
-            }
-            if (foundOwner && Number(foundOwner) !== Number(targetStudent)) {
-              console.log('[removeSlotForDay] found slot owner mismatch, retrying delete with owner=', foundOwner);
-              await deleteRemoteSlot(foundOwner, slotId);
-            } else {
-              throw err; // rethrow original
-            }
-          } else {
-              throw err;
-          }
-        }
+        await deleteRemoteSlot(targetStudent, slotId, slot);
       } else {
-        // update existing slot removing only that day
-        const newDays = currentDays.filter(d => d !== day);
-        try {
-          await updateRemoteSlot(targetStudent, slotId, { days: newDays });
-        } catch (err) {
-          console.error('[removeSlotForDay] update failed, attempting fallback check', err);
-          if (err?.response?.status === 404) {
-            // refresh and try to find correct owner and retry update
-            const allStudents = Array.isArray(students) && students.length > 0 ? students : (studentId ? [{ id: studentId }] : []);
-            const freshMap = {};
-            await Promise.all(allStudents.map(async (st) => { try { freshMap[st.id] = await loadSlots(st.id); } catch(e){ freshMap[st.id]=[]; }}));
-            let foundOwner = null;
-            for (const sid of Object.keys(freshMap)) {
-              if ((freshMap[sid] || []).some(s => s.id === slotId)) { foundOwner = sid; break; }
-            }
-            if (foundOwner && Number(foundOwner) !== Number(targetStudent)) {
-              console.log('[removeSlotForDay] found slot owner mismatch, retrying update with owner=', foundOwner);
-              // refetch the slot from freshMap to compute days again
-              const orig = (freshMap[foundOwner] || []).find(s => s.id === slotId);
-              const origDays = Array.isArray(orig.days) ? orig.days : [];
-              const recomputed = origDays.filter(d => d !== day);
-              await updateRemoteSlot(foundOwner, slotId, { days: recomputed });
-            } else {
-              throw err;
-            }
-          } else {
-              throw err;
-          }
-        }
+        await updateRemoteSlot(targetStudent, slotId, { days: currentDays.filter(d => d !== day) }, slot);
       }
-      const map = { ...slotsMap };
-      map[targetStudent] = await loadSlots(targetStudent);
-      setSlotsMap(map);
+      await recargarAlumno(targetStudent);
     } catch (err) {
-      console.error(err);
+      await manejarErrorSlot(err, targetStudent, 'Error al eliminar la parada');
     }
   }
 
-  // Remove all slots for a given student
   async function removeAllSlotsForStudent(targetStudentId) {
+    if (!targetStudentId) {
+        return;
+    }
     try {
-      if (!targetStudentId) {
-          return;
+      // De una en una para no saturar el servidor
+      for (const s of (slotsMap[targetStudentId] || [])) {
+        await deleteRemoteSlot(targetStudentId, s.id, s);
       }
-      const studentSlots = Array.isArray(slotsMap[targetStudentId]) ? slotsMap[targetStudentId] : [];
-      // Delete sequentially to avoid server overload; handle 404 by skipping
-      for (const s of studentSlots) {
-        try {
-          await deleteRemoteSlot(targetStudentId, s.id);
-        } catch (err) {
-          // If slot not found, ignore; otherwise rethrow
-          if (!(err?.response?.status === 404)) {
-            console.error('[removeAllSlotsForStudent] error deleting slot', s.id, err);
-          }
-        }
-      }
-      const map = { ...slotsMap };
-      map[targetStudentId] = await loadSlots(targetStudentId);
-      setSlotsMap(map);
+      await recargarAlumno(targetStudentId);
     } catch (err) {
-      console.error('[removeAllSlotsForStudent] unexpected error:', err);
-      throw err;
+      await manejarErrorSlot(err, targetStudentId, 'Error al eliminar las paradas');
+      // Con SLOT_MODIFICADO ya recargó; en otro fallo puede haber paradas eliminadas antes del error.
+      if (err?.response?.data?.code !== 'SLOT_MODIFICADO') {
+        await recargarAlumno(targetStudentId).catch(() => {});
+      }
     }
   }
-
-  
-
-  
 
   if (!open) {
       return null;
@@ -548,6 +465,16 @@ export default function StudentScheduleModal({ studentId, students, schoolId, op
                     </div>
                     <div>
                       <div style={{ display: 'flex', gap: 8, flexWrap: isMobileViewport ? 'wrap' : 'nowrap' }}>
+                        <PermissionGuard permission="historial-paradas-listar">
+                          <a
+                            href={`/admin/historial-paradas?${cicloEscolarId ? `cycle=${cicloEscolarId}&` : ''}student=${st.id}~${encodeURIComponent(st.fullName || '')}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ background: '#fff', color: '#374151', padding: '6px 10px', borderRadius: 6, border: '1px solid #d1d5db', textDecoration: 'none' }}
+                          >
+                            Ver historial
+                          </a>
+                        </PermissionGuard>
                         <button type="button" onClick={()=>openAssignPopup(st)} style={{ background: '#0ea5a4', color: '#fff', padding: '6px 10px', borderRadius: 6 }}>Asignar Ruta</button>
                         <button
                           type="button"
