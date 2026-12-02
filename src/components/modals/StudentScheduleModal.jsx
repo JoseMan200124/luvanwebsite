@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 import useScheduleSlots from '../../hooks/useScheduleSlots';
 import useNotify from '../../hooks/useNotify';
@@ -15,7 +15,7 @@ export default function StudentScheduleModal({ studentId, students, schoolId, ci
     message: 'Se eliminará esta parada. Esta acción no se puede deshacer.',
     confirmLabel: 'Eliminar',
     tone: 'danger',
-    onConfirm: () => removeSlotForDay(slotId, day, targetStudentId),
+    onConfirm: () => unaVez(() => removeSlotForDay(slotId, day, targetStudentId)),
   });
 
   const confirmRemoveAll = (targetStudentId) => {
@@ -26,7 +26,7 @@ export default function StudentScheduleModal({ studentId, students, schoolId, ci
       message: `Se eliminarán todas las paradas de ${name}. Esta acción no se puede deshacer.`,
       confirmLabel: 'Eliminar todo',
       tone: 'danger',
-      onConfirm: () => removeAllSlotsForStudent(targetStudentId),
+      onConfirm: () => unaVez(() => removeAllSlotsForStudent(targetStudentId)),
     });
   };
   const getIsMobileViewport = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 600px)').matches;
@@ -34,6 +34,22 @@ export default function StudentScheduleModal({ studentId, students, schoolId, ci
   // slotsMap: { [studentId]: [slots...] }
   const [slotsMap, setSlotsMap] = useState({});
   const [loading, setLoading] = useState(false);
+  // Un doble clic enviaba dos peticiones y la segunda respondía "la parada cambió".
+  const [enviando, setEnviando] = useState(false);
+  const enviandoRef = useRef(false);
+  const unaVez = async (accion) => {
+    if (enviandoRef.current) {
+        return;
+    }
+    enviandoRef.current = true;
+    setEnviando(true);
+    try {
+      await accion();
+    } finally {
+      enviandoRef.current = false;
+      setEnviando(false);
+    }
+  };
   // form (quick-add) removed — assignments handled via popup
   const [schoolSchedules, setSchoolSchedules] = useState([]);
 
@@ -480,7 +496,7 @@ export default function StudentScheduleModal({ studentId, students, schoolId, ci
                           type="button"
                           onClick={() => confirmRemoveAll(st.id)}
                           style={{ background: '#ffffff', color: '#DC2626', padding: '6px 10px', borderRadius: 6, border: '1px solid #fecaca' }}
-                          disabled={!slotsMap[st.id] || slotsMap[st.id].length === 0}
+                          disabled={enviando || !slotsMap[st.id] || slotsMap[st.id].length === 0}
                           title={(!slotsMap[st.id] || slotsMap[st.id].length === 0) ? 'Sin paradas para eliminar' : 'Eliminar todas las paradas'}
                         >
                           Eliminar todo
@@ -516,7 +532,7 @@ export default function StudentScheduleModal({ studentId, students, schoolId, ci
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                             <div style={{ fontSize: 15, fontWeight: 700 }}>{s.time}</div>
                             <div style={{ display: 'flex', gap: 8 }}>
-                                    <button type="button" onClick={() => confirmRemoveSlot(s.id, day, st.id)} style={{ background: 'transparent', border: 'none', color: '#DC2626', cursor: 'pointer' }} title="Eliminar">🗑</button>
+                                    <button type="button" onClick={() => confirmRemoveSlot(s.id, day, st.id)} disabled={enviando} style={{ background: 'transparent', border: 'none', color: '#DC2626', cursor: 'pointer' }} title="Eliminar">🗑</button>
                               <button type="button" onClick={()=>{ openAssignPopup(s, day, st.id); }} style={{ background: 'transparent', border: 'none', color: '#2563EB', cursor: 'pointer' }} title="Editar">✏️</button>
                             </div>
                           </div>
@@ -640,7 +656,7 @@ export default function StudentScheduleModal({ studentId, students, schoolId, ci
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
                   <button type='button' onClick={()=>setAssignOpen(false)} style={{ padding: '8px 12px', borderRadius: 6 }}>Cancelar</button>
-                  <button type='button' onClick={saveAssignedRoute} style={{ padding: '8px 12px', borderRadius: 6, background: '#059669', color: '#fff' }}>Guardar</button>
+                  <button type='button' onClick={() => unaVez(saveAssignedRoute)} disabled={enviando} style={{ padding: '8px 12px', borderRadius: 6, background: '#059669', color: '#fff', opacity: enviando ? 0.6 : 1 }}>{enviando ? 'Guardando…' : 'Guardar'}</button>
                 </div>
               </div>
             </div>
