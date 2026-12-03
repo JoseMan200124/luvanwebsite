@@ -36,6 +36,7 @@ import CorporationsPage from './pages/CorporationsPage';
 import AssignmentHistoryPage from './pages/AssignmentHistoryPage';
 import BusAssignmentHistoryPage from './pages/BusAssignmentHistoryPage';
 import HistoricalDataPage from './pages/HistoricalDataPage';
+import ScheduleSlotHistoryPage from './pages/ScheduleSlotHistoryPage';
 import { MODULE_GROUPS } from './components/layout/moduleGroups';
 import kitLocal from './kitLocal';
 
@@ -118,6 +119,12 @@ export const modules = [
                 name: 'Envíos Programados',
                 path: 'envios-programados',
                 component: ScheduledSendsPage,
+            },
+            {
+                key: 'historial-paradas',
+                name: 'Historial de Paradas',
+                path: 'historial-paradas',
+                component: ScheduleSlotHistoryPage,
             },
         ],
     },

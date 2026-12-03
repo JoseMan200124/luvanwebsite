@@ -2799,6 +2799,7 @@ const SchoolUsersPage = () => {
                 studentId={null}
                 students={scheduleModalStudents}
                 schoolId={scheduleSchoolId}
+                cicloEscolarId={stateCicloEscolarId || null}
                 open={openStudentScheduleModal}
                 onClose={() => {
                     setOpenStudentScheduleModal(false);
