@@ -1,6 +1,15 @@
 import { useCallback } from 'react';
 import axios from '../utils/axiosConfig';
 
+// Lo que el usuario está viendo: el backend rechaza (409 SLOT_MODIFICADO) si la parada ya cambió.
+export const slotEsperado = (slot) => ({
+  schoolScheduleId: slot.schoolScheduleId ?? null,
+  routeNumber: slot.routeNumber ?? null,
+  time: slot.time ?? null,
+  note: slot.note ?? null,
+  days: Array.isArray(slot.days) ? slot.days : [],
+});
+
 export default function useScheduleSlots() {
   const fetchSlots = useCallback(async (studentId) => {
     const res = await axios.get(`/students/${studentId}/scheduleSlots`);
@@ -34,13 +43,13 @@ export default function useScheduleSlots() {
     return res.data;
   }, []);
 
-  const updateSlot = useCallback(async (studentId, slotId, payload) => {
-    const res = await axios.put(`/students/${studentId}/scheduleSlots/${slotId}`, payload);
+  const updateSlot = useCallback(async (studentId, slotId, payload, slot = null) => {
+    const res = await axios.put(`/students/${studentId}/scheduleSlots/${slotId}`, { ...payload, ...(slot ? { esperado: slotEsperado(slot) } : {}) });
     return res.data;
   }, []);
 
-  const deleteSlot = useCallback(async (studentId, slotId) => {
-    const res = await axios.delete(`/students/${studentId}/scheduleSlots/${slotId}`);
+  const deleteSlot = useCallback(async (studentId, slotId, slot = null) => {
+    const res = await axios.delete(`/students/${studentId}/scheduleSlots/${slotId}`, slot ? { data: { esperado: slotEsperado(slot) } } : undefined);
     return res.data;
   }, []);
 

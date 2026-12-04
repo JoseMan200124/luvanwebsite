@@ -1518,7 +1518,7 @@ const CicloEscolarSelectionPage = () => {
                 setSimilarPrompt({ candidates: responseData.candidates || [], fromSave: true });
                 return;
             }
-            if (['SCHOOL_NAME_LOCKED', 'SCHOOL_CONTINUATION_SOURCE_NOT_FOUND', 'SCHOOL_NAME_REQUIRED'].includes(responseData?.code)) {
+            if (['SCHOOL_NAME_LOCKED', 'SCHOOL_CONTINUATION_SOURCE_NOT_FOUND', 'SCHOOL_NAME_REQUIRED', 'SCHOOL_SCHEDULES_NOT_SAVED'].includes(responseData?.code)) {
                 notify.warning(responseData.message || 'No se pudo guardar el colegio.');
                 return;
             }
