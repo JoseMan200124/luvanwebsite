@@ -2701,8 +2701,8 @@ const SchoolPaymentsPage = () => {
     // Export payments filtered by status and build Excel
     const handleDownloadPaymentsByStatus = useCallback(async (month = '', year = '') => {
         try {
-            // Use new backend endpoint to fetch all PaymentHistory rows for payments
-            // matching the selected final status. Backend will JOIN PaymentHistory -> Payment.
+            // Use new backend endpoint to fetch all payment history rows for payments
+            // matching the selected final status. Backend joins each row with its payment.
             // If 'GENERAL' is selected, omit the finalstatus param so backend returns all statuses.
             const selectedYear = String(year || exportYear || moment(currentDate).year());
             const params = buildPaymentParams({ page: 1, limit: 10000 });
@@ -2743,7 +2743,7 @@ const SchoolPaymentsPage = () => {
             ];
             sheet.addRow(headers);
 
-            // historiesAll contains PaymentHistory rows for all matching payments.
+            // historiesAll contains payment history rows for all matching payments.
             // Apply month/year filter and write rows directly (assume each history row includes familyLastName)
             const yearToUse = selectedYear ? Number(selectedYear) : moment(currentDate).year();
             const monthStrPad = (month && month !== 'TODOS') ? String(month).padStart(2, '0') : null;
